@@ -2236,8 +2236,29 @@ def min_scalar_type(a: ArrayLike, /) -> DType:
     return DType(dtype)
 
 
+def _literal_pad_width(pad_width: object, ndim: int) -> tuple[int, ...] | None:
+    if type(pad_width) is int:
+        return (pad_width,) * (2 * ndim)
+    if not isinstance(pad_width, (list, tuple)) or not pad_width:
+        return None
+    if all(type(width) is int for width in pad_width):
+        pad_width = (pad_width,)
+    if len(pad_width) not in (1, ndim):
+        return None
+    widths = []
+    for pair in reversed(pad_width):
+        if (
+            not isinstance(pair, (list, tuple))
+            or len(pair) not in (1, 2)
+            or any(type(width) is not int for width in pair)
+        ):
+            return None
+        widths.extend((pair[0], pair[-1]))
+    return tuple(widths) * (ndim if len(pad_width) == 1 else 1)
+
+
 def pad(
-    array: ArrayLike, pad_width: ArrayLike, mode: str = "constant", **kwargs: object
+    array: ArrayLike, pad_width: object, mode: str = "constant", **kwargs: object
 ) -> torch.Tensor:
     if mode != "constant":
         raise NotImplementedError
@@ -2248,12 +2269,17 @@ def pad(
     typ = _dtypes_impl.python_type_for_torch(array.dtype)
     value = typ(value)  # pyrefly: ignore[no-matching-overload, bad-argument-type]
 
-    pad_width = torch.broadcast_to(pad_width, (array.ndim, 2))
-    pad_width = torch.flip(pad_width, (0,)).flatten()
+    # Keep literal widths out of tensors so Dynamo can infer the padded shape.
+    padding = _literal_pad_width(pad_width, array.ndim)
+    if padding is None:
+        from ._normalizations import normalize_array_like
+
+        widths = torch.broadcast_to(normalize_array_like(pad_width), (array.ndim, 2))
+        padding = tuple(torch.flip(widths, (0,)).flatten())
 
     # `value` is a python scalar accepted by pad even when not a plain float.
     return torch.nn.functional.pad(
         array,
-        tuple(pad_width),
+        padding,
         value=value,  # pyrefly: ignore[bad-argument-type]
     )

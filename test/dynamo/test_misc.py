@@ -4414,6 +4414,15 @@ not ___dict_contains('cccccccc', G['sys'].modules)""",
         self.assertEqual(opt_fn(*args), correct)
         self.assertEqual(cnts.frame_count, 1)
 
+    @parametrize("width", [1, (1, 2), ((1, 2), (0, 3)), [(1,), (2,)]])
+    def test_numpy_pad_literal_width(self, width):
+        def fn(array):
+            return np.pad(array, width, constant_values=7)
+
+        array = np.arange(6).reshape(2, 3)
+        compiled = torch.compile(fn, backend="eager", fullgraph=True)
+        self.assertEqual(compiled(array), fn(array))
+
     def test_numpy_take_along_axis(self):
         def fn(x, i, a):
             return np.take_along_axis(x, i, a)
